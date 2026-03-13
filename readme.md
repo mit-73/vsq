@@ -35,18 +35,24 @@ A VSCode extension runs a local HTTP server. The `vsq` CLI sends requests and fo
 
 ## Quick start
 
-### Install
+### Easy
 
+1) Download the .vsix file from the [latest release](https://github.com/mit-73/vsq/releases)
+2) VSCode → Extensions → Install from VSIX...
+
+### Building from source
+
+1) Clone & build:
 ```bash
 # From source
-git clone https://github.com/vsq/vsc-api.git
-cd vsc-api
+git clone git@github.com:mit-73/vsq.git && cd vsq
 npm install && npm run build
 
 # Package as .vsix
 npm run package
-# Then: VSCode → Extensions → Install from VSIX...
 ```
+
+2) VSCode → Extensions → Install from VSIX...
 
 The extension activates on startup. The `vsq` CLI is automatically added to `PATH` in VSCode's integrated terminal.
 
