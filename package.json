@@ -1,0 +1,43 @@
+{
+  "name": "vsq",
+  "displayName": "VSQ — Semantic Code Navigator",
+  "description": "Local HTTP server + CLI for semantic code navigation via VSCode Language API",
+  "repository": "https://github.com/mit-73/vsq",
+  "version": "1.0.0",
+  "publisher": "vsq",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./dist/extension.js",
+  "bin": {
+    "vsq": "./dist/cli/vsq.js"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "VSQ",
+      "properties": {
+        "vsq.port": {
+          "type": "number",
+          "default": 9742,
+          "description": "HTTP server port for VSQ"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.80.0",
+    "@types/node": "^18.0.0",
+    "esbuild": "^0.19.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "commander": "^12.0.0"
+  }
+}

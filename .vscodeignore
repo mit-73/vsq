@@ -1,0 +1,7 @@
+node_modules/
+src/
+cli/
+tsconfig.json
+esbuild.js
+.gitignore
+*.map
