@@ -1,6 +1,6 @@
 import * as http from 'http';
 import { handlers } from './handlers';
-import { QueryParams } from './types';
+import { QueryParams, HandlerContext } from './types';
 
 export function createServer(port: number): http.Server {
   const server = http.createServer(async (req, res) => {
@@ -46,8 +46,16 @@ export function createServer(port: number): http.Server {
       return;
     }
 
+    // Create abort controller — cancels handler work when client disconnects
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    req.on('close', onClose);
+
+    const context: HandlerContext = { signal: controller.signal };
+
     try {
-      const data = await handler(body, query);
+      const data = await handler(body, query, context);
+      if (controller.signal.aborted) return; // client already gone
       if (data && data.error === 'ambiguous') {
         res.writeHead(400);
         res.end(JSON.stringify({ ok: false, ...data }));
@@ -56,10 +64,13 @@ export function createServer(port: number): http.Server {
         res.end(JSON.stringify({ ok: true, data }));
       }
     } catch (err: any) {
+      if (controller.signal.aborted) return; // client disconnected, don't bother responding
       res.writeHead(500);
       res.end(
         JSON.stringify({ ok: false, error: 'internal', message: err.message || String(err) })
       );
+    } finally {
+      req.removeListener('close', onClose);
     }
   });
 

@@ -1,4 +1,4 @@
-import { QueryParams } from '../types';
+import { QueryParams, HandlerContext } from '../types';
 import { handleFind } from './find';
 import { handleTypeInfo } from './typeInfo';
 import { handleSource } from './source';
@@ -23,8 +23,9 @@ import { handleMap } from './map';
 import { handleImpact } from './impact';
 import { handleDiffScope } from './diffScope';
 import { handleGrep } from './grep';
+import { handleDocs } from './docs';
 
-type Handler = (body: any, query: QueryParams) => Promise<any>;
+type Handler = (body: any, query: QueryParams, context?: HandlerContext) => Promise<any>;
 
 export const handlers: Record<string, Handler> = {
   '/find': handleFind,
@@ -51,4 +52,5 @@ export const handlers: Record<string, Handler> = {
   '/impact': handleImpact,
   '/diff-scope': handleDiffScope,
   '/grep': handleGrep,
+  '/docs': handleDocs,
 };

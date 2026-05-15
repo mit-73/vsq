@@ -4,11 +4,42 @@ export function findClassSymbol(
   symbols: vscode.DocumentSymbol[],
   name: string
 ): vscode.DocumentSymbol | undefined {
+  // First pass: match by name and type kind (Class, Interface, Enum, Struct)
   for (const s of symbols) {
     if (s.name === name && isTypeKind(s.kind)) {
       return s;
     }
     const found = findClassSymbol(s.children, name);
+    if (found) return found;
+  }
+  // Second pass: match by name with any kind that can have children
+  // This handles mixins, modules, namespaces, objects, etc.
+  for (const s of symbols) {
+    if (s.name === name && s.children.length > 0) {
+      return s;
+    }
+    const found = findContainerSymbol(s.children, name);
+    if (found) return found;
+  }
+  // Third pass: match by name regardless of kind/children (top-level functions, etc.)
+  for (const s of symbols) {
+    if (s.name === name) {
+      return s;
+    }
+  }
+  return undefined;
+}
+
+/** Find a named symbol that has children (container-like) */
+function findContainerSymbol(
+  symbols: vscode.DocumentSymbol[],
+  name: string
+): vscode.DocumentSymbol | undefined {
+  for (const s of symbols) {
+    if (s.name === name && s.children.length > 0) {
+      return s;
+    }
+    const found = findContainerSymbol(s.children, name);
     if (found) return found;
   }
   return undefined;

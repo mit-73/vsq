@@ -16,6 +16,7 @@ export interface RequestOptions {
   context?: number;
   filesOnly?: boolean;
   agent?: boolean;
+  timeout?: number;
 }
 
 interface ServerInfo {
@@ -79,6 +80,22 @@ export function listServers(): ServerInfo[] {
   return readServerInfoFiles();
 }
 
+// Heavy endpoints that may take longer on large codebases
+const ENDPOINT_TIMEOUTS: Record<string, number> = {
+  '/map': 300_000,       // 5 min — scans all workspace files
+  '/batch': 120_000,     // 2 min — runs multiple commands
+  '/impact': 120_000,    // 2 min — references + callers + tests
+  '/explain': 60_000,    // 1 min — source + callers + callees
+  '/diff-scope': 120_000, // 2 min — symbols + references for multiple files
+  '/grep': 60_000,       // 1 min — symbol search + references
+};
+const DEFAULT_TIMEOUT = 30_000;
+
+function getTimeout(endpoint: string, explicit?: number): number {
+  if (explicit !== undefined && explicit > 0) return explicit;
+  return ENDPOINT_TIMEOUTS[endpoint] || DEFAULT_TIMEOUT;
+}
+
 export async function request(opts: RequestOptions): Promise<any> {
   const port = getPort();
   const params = new URLSearchParams();
@@ -104,7 +121,7 @@ export async function request(opts: RequestOptions): Promise<any> {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(bodyStr),
         },
-        timeout: 30000,
+        timeout: getTimeout(opts.endpoint, opts.timeout),
       },
       res => {
         const chunks: Buffer[] = [];

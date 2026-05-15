@@ -7,6 +7,20 @@ export interface QueryParams {
   agent?: boolean;
 }
 
+export interface HandlerContext {
+  signal: AbortSignal;
+}
+
+export function checkAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error('Request aborted');
+  }
+}
+
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise(resolve => setImmediate(resolve));
+}
+
 export function applyFilters<T extends Record<string, any>>(
   items: T[],
   query: QueryParams,

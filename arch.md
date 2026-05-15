@@ -88,7 +88,7 @@ vsc-api/
 ├── src/                      # Extension source (runs in VSCode)
 │   ├── extension.ts          # Entry point: activate/deactivate, server startup
 │   ├── server.ts             # HTTP server (node:http)
-│   ├── types.ts              # Shared types (QueryParams, applyFilters)
+│   ├── types.ts              # Shared types (QueryParams, HandlerContext, applyFilters)
 │   ├── handlers/             # One file per endpoint
 │   │   ├── index.ts          # Route → handler mapping
 │   │   ├── find.ts           # /find
@@ -114,7 +114,8 @@ vsc-api/
 │   │   ├── map.ts            # /map
 │   │   ├── impact.ts         # /impact
 │   │   ├── diffScope.ts      # /diff-scope
-│   │   └── grep.ts           # /grep
+│   │   ├── grep.ts           # /grep
+│   │   └── docs.ts           # /docs
 │   └── utils/                # Shared utilities
 │       ├── resolve.ts        # FQN → URI + Position resolution
 │       ├── symbols.ts        # DocumentSymbol helpers
@@ -179,8 +180,19 @@ Content-Type: application/json
 2. **URL parsing** — extracts route and query parameters
 3. **Body parsing** — reads and parses JSON body
 4. **Route dispatch** — looks up handler in the `handlers` map
-5. **Handler execution** — calls the async handler with `(body, queryParams)`
-6. **Response wrapping** — wraps result in `{ ok: true, data }` or error envelope
+5. **Abort controller** — creates an `AbortController` per request, aborts on client disconnect (`req.on('close')`)
+6. **Handler execution** — calls the async handler with `(body, queryParams, context)` where `context` carries the `AbortSignal`
+7. **Response wrapping** — wraps result in `{ ok: true, data }` or error envelope. If the signal is aborted (client disconnected), no response is sent
+
+### Request cancellation
+
+The server creates an `AbortController` for each incoming request. When the client disconnects (e.g., agent times out), the controller aborts. Handlers check `checkAborted(signal)` periodically and throw if cancelled. Long-running handlers like `/map` also call `yieldToEventLoop()` between batches to avoid blocking the extension host event loop.
+
+```typescript
+interface HandlerContext {
+  signal: AbortSignal;
+}
+```
 
 ### Response envelope
 
@@ -223,7 +235,7 @@ Error:
 Each handler is an async function with the signature:
 
 ```typescript
-type Handler = (body: any, query: QueryParams) => Promise<any>;
+type Handler = (body: any, query: QueryParams, context?: HandlerContext) => Promise<any>;
 ```
 
 Handlers are registered in `src/handlers/index.ts` as a route map:
@@ -233,7 +245,7 @@ export const handlers: Record<string, Handler> = {
   '/find': handleFind,
   '/type-info': handleTypeInfo,
   '/source': handleSource,
-  // ... 25 total
+  // ... 26 total
 };
 ```
 
@@ -247,7 +259,7 @@ export const handlers: Record<string, Handler> = {
 #### Reference navigation
 - **`/references`** — `executeReferenceProvider` on a resolved symbol position
 - **`/implementors`** — Combines type hierarchy (`vscode.provideSubtypes`) with method matching to find all implementations of an interface method
-- **`/callers`** — `vscode.prepareCallHierarchy` + `vscode.provideIncomingCalls`
+- **`/callers`** — When method is provided: `vscode.prepareCallHierarchy` + `vscode.provideIncomingCalls`. When method is omitted: falls back to `executeReferenceProvider` to find all references to the type itself
 - **`/callees`** — `vscode.prepareCallHierarchy` + `vscode.provideOutgoingCalls`
 
 #### Type hierarchy
@@ -268,11 +280,14 @@ export const handlers: Record<string, Handler> = {
 - **`/organize-imports`** — Executes the `SourceOrganizeImports` code action kind
 
 #### Agent-optimized
-- **`/batch`** — Runs multiple handlers on the same FQN in a single request. Accepts `{ fqn, commands: ["type-info", "deps", "tests"] }`. Returns `{ results: { "type-info": ..., "deps": ..., "tests": ... } }`. Saves multiple HTTP round-trips.
+- **`/batch`** — Runs multiple handlers on one or more FQNs in a single request. Single-FQN mode: `{ fqn, commands: ["type-info", "deps"] }` → results keyed by command. Multi-FQN mode: `{ fqns: ["A", "B"], commands: ["type-info"] }` → results keyed by FQN then command. Saves multiple HTTP round-trips.
 - **`/map`** — Workspace overview: discovers all types, groups by directory at configurable depth, includes member counts. Supports `--module` filter.
 - **`/impact`** — Pre-refactoring analysis: gathers references (files-only), callers, and tests for a symbol in parallel. Returns affected files, callers grouped by file, and a summary.
 - **`/diff-scope`** — Accepts a list of changed files, finds all symbols defined in them, then traces references to find affected files and tests to run.
-- **`/grep`** — Semantic grep: resolves a text pattern to a symbol via workspace symbol provider, then optionally gathers all references. Combines `find` + `references` in one call.
+- **`/grep`** — Semantic grep: resolves a text pattern to a symbol via workspace symbol provider, then optionally gathers all references. Combines `find` + `references` in one call. Supports `--text` for plain text search (respects .gitignore) and `--include` for file glob filtering. Falls back to text search automatically when no symbols match.
+
+#### Documentation
+- **`/docs`** — Documentation + structure for any symbol, including dependency and SDK types. Multi-layer resolution: (1) project symbols via `resolve()`, (2) dependency symbols via workspace symbol provider + definition provider, (3) built-in types via usage-site hover. Supports multi-FQN mode, `--member` for specific member lookup, `--file` for disambiguation. Returns documentation (from hover/doc comments), members (fields, constructors, methods), supertypes, and relationships (reference count, caller count).
 
 #### Diagnostics
 - **`/status`** — Returns workspace folders, symbol provider health check, symbol count, and list of installed language extensions with activation state
@@ -335,17 +350,33 @@ interface ResolvedSymbol {
 
 The CLI (`cli/vsq.ts`) is a thin client built with commander.js. It is bundled by esbuild into a single file (`dist/cli/vsq.js`) with a shebang header.
 
+### Agent defaults
+
+Setting `VSQ_AGENT=1` environment variable auto-enables `--agent`, `--compact`, and `--limit 50` for all commands. Individual flags can still override these defaults.
+
 ### Data flow
 
 ```
 1. Parse args (commander.js)
-2. Build JSON body from positional args + flags
-3. Send HTTP POST to localhost:{discovered_port}
-4. Receive JSON response
-5. If --json: print raw JSON
-6. Else: run through the appropriate formatter
-7. Exit 0 (success) or 1 (error)
+2. Apply agent defaults if VSQ_AGENT=1
+3. Build JSON body from positional args + flags
+4. Send HTTP POST to localhost:{discovered_port}
+5. Receive JSON response
+6. If --json: print raw JSON
+7. Else: run through the appropriate formatter
+8. Exit 0 (success) or 1 (error)
 ```
+
+### Dynamic timeouts
+
+The CLI uses per-endpoint timeouts to handle heavy operations on large codebases:
+
+| Endpoint | Timeout |
+|----------|--------|
+| `/map` | 5 min |
+| `/batch`, `/impact`, `/diff-scope` | 2 min |
+| `/explain`, `/grep` | 1 min |
+| All others | 30 sec |
 
 ### Formatters
 
@@ -447,10 +478,11 @@ This is the complete list of VSCode APIs that vsq calls:
 
 | API | Used by | Purpose |
 |-----|---------|---------|
-| `vscode.executeWorkspaceSymbolProvider` | find, resolve | Search symbols by name across workspace |
-| `vscode.executeDocumentSymbolProvider` | type-info, resolve, deps, imports | Get symbol tree of a document |
-| `vscode.executeReferenceProvider` | references, tests | Find all references to a symbol |
-| `vscode.executeDefinitionProvider` | deps, imports | Go to definition |
+| `vscode.executeWorkspaceSymbolProvider` | find, resolve, docs | Search symbols by name across workspace |
+| `vscode.executeDocumentSymbolProvider` | type-info, resolve, deps, imports, docs | Get symbol tree of a document |
+| `vscode.executeReferenceProvider` | references, tests, callers, docs | Find all references to a symbol |
+| `vscode.executeDefinitionProvider` | deps, imports, docs | Go to definition |
+| `vscode.executeHoverProvider` | docs | Get hover documentation at a position |
 | `vscode.executeTypeDefinitionProvider` | explain | Resolve type of a symbol |
 | `vscode.prepareCallHierarchy` | callers, callees, explain | Prepare call hierarchy at a position |
 | `vscode.provideIncomingCalls` | callers, explain | Get incoming calls |

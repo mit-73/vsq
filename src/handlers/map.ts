@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
-import { QueryParams, applyFilters } from '../types';
+import { QueryParams, HandlerContext, checkAborted, yieldToEventLoop, applyFilters } from '../types';
 import { symbolKindName, isTypeKind } from '../utils/symbols';
 
-const BATCH_SIZE = 30;
+const BATCH_SIZE = 15;
 
 /**
  * Combines files.exclude settings + .gitignore rules into a single glob pattern.
@@ -55,9 +55,11 @@ function isMapKind(kind: vscode.SymbolKind): boolean {
 
 export async function handleMap(
   body: { depth?: number; module?: string },
-  query: QueryParams
+  query: QueryParams,
+  context?: HandlerContext
 ) {
   const depth = body.depth ?? 2;
+  const signal = context?.signal;
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
     throw new Error('No workspace open');
@@ -68,6 +70,7 @@ export async function handleMap(
   const include = body.module ? `**/${body.module}/**` : '**/*';
   const exclude = await buildExcludeGlob(folders);
   const files = await vscode.workspace.findFiles(include, exclude, 5000);
+  checkAborted(signal);
 
   // Group by directory/module
   type Entry = {
@@ -82,6 +85,10 @@ export async function handleMap(
 
   // Process files in batches to avoid overwhelming the language server
   for (let i = 0; i < files.length; i += BATCH_SIZE) {
+    checkAborted(signal);
+    // Yield to event loop between batches so other requests can be served
+    if (i > 0) await yieldToEventLoop();
+
     const batch = files.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
       batch.map(uri =>

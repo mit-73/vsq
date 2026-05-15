@@ -84,14 +84,20 @@ export async function resolve(
 
     const classSymbol = findClassSymbol(docSymbols || [], className);
     if (!classSymbol) {
-      throw new Error(`Class symbol not found in document: ${className}`);
+      const available = (docSymbols || []).map(s => s.name).join(', ');
+      throw new Error(
+        `Symbol not found in document: ${className}. Available top-level symbols: ${available || 'none'}`
+      );
     }
 
     const memberSymbol = classSymbol.children.find(
       c => c.name === member || c.name.startsWith(member + '(')
     );
     if (!memberSymbol) {
-      throw new Error(`Member not found: ${member} in ${fqn}`);
+      const members = classSymbol.children.map(c => c.name).slice(0, 20).join(', ');
+      throw new Error(
+        `Member not found: ${member} in ${fqn}. Available members: ${members || 'none'}`
+      );
     }
 
     return {

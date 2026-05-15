@@ -31,7 +31,21 @@ interface GlobalOpts {
   filesOnly?: boolean;
 }
 
+/** Apply VSQ_AGENT=1 env var defaults: auto-enable --agent and --limit if not set */
+function applyAgentDefaults(opts: GlobalOpts): GlobalOpts {
+  if (process.env.VSQ_AGENT === '1' || process.env.VSQ_AGENT === 'true') {
+    return {
+      ...opts,
+      agent: opts.agent !== undefined ? opts.agent : true,
+      compact: opts.compact !== undefined ? opts.compact : true,
+      limit: opts.limit !== undefined ? opts.limit : 50,
+    };
+  }
+  return opts;
+}
+
 async function run(command: string, body: Record<string, any>, opts: GlobalOpts) {
+  opts = applyAgentDefaults(opts);
   try {
     const response = await request({
       endpoint: `/${command}`,
@@ -137,9 +151,9 @@ addGlobalOpts(
 
 addGlobalOpts(
   program
-    .command('callers <fqn> <method>')
-    .description('Who calls this method')
-).action((fqn: string, method: string, opts: GlobalOpts) => {
+    .command('callers <fqn> [method]')
+    .description('Who calls this method (or who uses this type)')
+).action((fqn: string, method: string | undefined, opts: GlobalOpts) => {
   run('callers', { fqn, method }, opts);
 });
 
@@ -292,12 +306,16 @@ program
 
 addGlobalOpts(
   program
-    .command('batch <fqn>')
-    .description('Run multiple commands on one symbol in a single request')
+    .command('batch <fqns...>')
+    .description('Run multiple commands on one or more symbols in a single request')
     .requiredOption('--commands <cmds>', 'Comma-separated commands: type-info,deps,tests')
-).action((fqn: string, opts: GlobalOpts & { commands: string }) => {
+).action((fqns: string[], opts: GlobalOpts & { commands: string }) => {
   const commands = opts.commands.split(',').map(c => c.trim());
-  run('batch', { fqn, commands }, opts);
+  if (fqns.length === 1) {
+    run('batch', { fqn: fqns[0], commands }, opts);
+  } else {
+    run('batch', { fqns, commands }, opts);
+  }
 });
 
 addGlobalOpts(
@@ -329,10 +347,26 @@ addGlobalOpts(
 addGlobalOpts(
   program
     .command('grep <pattern>')
-    .description('Semantic grep: find symbol + all references')
+    .description('Semantic grep: find symbol + all references. Falls back to text search if no symbols match.')
     .option('--semantic', 'Also find all references (not just symbol matches)')
-).action((pattern: string, opts: GlobalOpts & { semantic?: boolean }) => {
-  run('grep', { pattern, semantic: opts.semantic }, opts);
+    .option('--text', 'Force text search mode (like grep but respects .gitignore)')
+    .option('--include <glob>', 'File glob to search within (e.g. "src/**/*.ts")')
+).action((pattern: string, opts: GlobalOpts & { semantic?: boolean; text?: boolean; include?: string }) => {
+  run('grep', { pattern, semantic: opts.semantic, text: opts.text, include: opts.include }, opts);
+});
+
+addGlobalOpts(
+  program
+    .command('docs <fqns...>')
+    .description('Documentation + structure for any symbol (including dependencies and SDK)')
+    .option('--member <name>', 'Look up a specific member within the type')
+    .option('--file <path>', 'Disambiguate by file path when multiple symbols match')
+).action((fqns: string[], opts: GlobalOpts & { member?: string; file?: string }) => {
+  if (fqns.length === 1) {
+    run('docs', { fqn: fqns[0], member: opts.member, file: opts.file }, opts);
+  } else {
+    run('docs', { fqns, member: opts.member, file: opts.file }, opts);
+  }
 });
 
 program.parse();

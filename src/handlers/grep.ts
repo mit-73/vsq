@@ -3,10 +3,16 @@ import { QueryParams, applyFilters } from '../types';
 import { symbolKindName } from '../utils/symbols';
 
 export async function handleGrep(
-  body: { pattern: string; semantic?: boolean },
+  body: { pattern: string; semantic?: boolean; text?: boolean; include?: string },
   query: QueryParams
 ) {
   if (!body.pattern) throw new Error('Missing required field: pattern');
+
+  // Text search mode — like grep but uses VSCode's search API
+  // (respects .gitignore, files.exclude, etc.)
+  if (body.text) {
+    return handleTextGrep(body.pattern, body.include, query);
+  }
 
   // Step 1: Find symbols matching the pattern
   const symbols = await vscode.commands.executeCommand<vscode.SymbolInformation[]>(
@@ -19,7 +25,11 @@ export async function handleGrep(
   );
 
   if (!body.semantic || matches.length === 0) {
-    // Non-semantic: just return symbol matches
+    // Non-semantic: just return symbol matches.
+    // If no symbol matches at all, fall back to text search automatically
+    if (matches.length === 0) {
+      return handleTextGrep(body.pattern, body.include, query);
+    }
     const results = matches.map(s => ({
       fqn: s.containerName ? `${s.containerName}.${s.name}` : s.name,
       file: vscode.workspace.asRelativePath(s.location.uri),
@@ -86,5 +96,50 @@ export async function handleGrep(
       kind: symbolKindName(bestMatch.kind),
     },
     references: applyFilters(results, query),
+  };
+}
+
+/**
+ * Text-based search using VSCode workspace search API.
+ * Respects .gitignore and files.exclude — better than raw grep.
+ */
+async function handleTextGrep(
+  pattern: string,
+  include: string | undefined,
+  query: QueryParams
+) {
+  const limit = query.limit || 200;
+  const results: Array<{ file: string; line: number; text: string }> = [];
+
+  // Use workspace.findFiles + openTextDocument for reliable text search
+  const includeGlob = include || '**/*';
+  const files = await vscode.workspace.findFiles(includeGlob, undefined, 2000);
+  const regex = new RegExp(pattern, 'i');
+
+  for (const uri of files) {
+    if (results.length >= limit) break;
+    try {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const lineCount = doc.lineCount;
+      for (let i = 0; i < lineCount; i++) {
+        if (results.length >= limit) break;
+        const lineText = doc.lineAt(i).text;
+        if (regex.test(lineText)) {
+          results.push({
+            file: vscode.workspace.asRelativePath(uri),
+            line: i + 1,
+            text: lineText.trim(),
+          });
+        }
+      }
+    } catch {
+      // Skip files that can't be opened (binary, etc.)
+    }
+  }
+
+  return {
+    symbols: [],
+    references: applyFilters(results, query),
+    mode: 'text',
   };
 }

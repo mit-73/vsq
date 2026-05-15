@@ -638,6 +638,128 @@ export function formatGrep(data: any, compact: boolean): string {
   return lines.join('\n');
 }
 
+export function formatDocs(data: any, compact: boolean): string {
+  if (data.error) return formatError(data);
+
+  // Multi-FQN mode
+  if (data.multi) {
+    const lines: string[] = [];
+    for (const [fqn, result] of Object.entries(data.results) as [string, any][]) {
+      lines.push(`── ${fqn} ──`);
+      if (result.error) {
+        lines.push(formatError(result));
+      } else {
+        lines.push(formatSingleDoc(result, compact));
+      }
+      lines.push('');
+    }
+    return lines.join('\n');
+  }
+
+  return formatSingleDoc(data, compact);
+}
+
+function formatSingleDoc(data: any, compact: boolean): string {
+  const lines: string[] = [];
+  const external = data.external ? ' [external]' : '';
+  lines.push(`${data.kind} ${data.fqn}${external}`);
+  lines.push(`  ${data.file}:${data.line}`);
+
+  if (data.supertypes?.length > 0) {
+    lines.push(`  extends ${data.supertypes.join(', ')}`);
+  }
+  lines.push('');
+
+  // Documentation
+  if (data.documentation) {
+    lines.push('DOCUMENTATION');
+    // Clean up markdown code fences for terminal display
+    const doc = data.documentation
+      .replace(/```\w*\n?/g, '')
+      .replace(/---\n?/g, '')
+      .split('\n')
+      .map((l: string) => `  ${l}`)
+      .join('\n');
+    lines.push(doc);
+    lines.push('');
+  } else {
+    lines.push('DOCUMENTATION: none');
+    lines.push('');
+  }
+
+  // Members
+  if (data.members && data.members.length > 0) {
+    const fields = data.members.filter((m: any) => m.kind === 'field' || m.kind === 'property');
+    const constructors = data.members.filter((m: any) => m.kind === 'constructor');
+    const methods = data.members.filter(
+      (m: any) => m.kind === 'method' || m.kind === 'function'
+    );
+    const other = data.members.filter(
+      (m: any) => !['field', 'property', 'constructor', 'method', 'function'].includes(m.kind)
+    );
+
+    if (compact) {
+      if (fields.length > 0) {
+        lines.push(`FIELDS (${fields.length})`);
+        for (const f of fields) {
+          lines.push(`  ${f.visibility} ${f.name}${f.detail ? ': ' + f.detail : ''}`);
+        }
+        lines.push('');
+      }
+      if (methods.length > 0) {
+        lines.push(`METHODS (${methods.length})`);
+        for (const m of methods) {
+          lines.push(`  ${m.visibility} ${m.name}${m.detail ? ': ' + m.detail : ''}`);
+        }
+        lines.push('');
+      }
+    } else {
+      if (fields.length > 0) {
+        lines.push(`FIELDS (${fields.length})`);
+        for (const f of fields) {
+          lines.push(`  ${f.visibility} ${f.name}${f.detail ? ' : ' + f.detail : ''}  :${f.line}`);
+        }
+        lines.push('');
+      }
+      if (constructors.length > 0) {
+        lines.push(`CONSTRUCTORS (${constructors.length})`);
+        for (const c of constructors) {
+          lines.push(`  ${c.visibility} ${c.name}${c.detail ? ' : ' + c.detail : ''}  :${c.line}`);
+        }
+        lines.push('');
+      }
+      if (methods.length > 0) {
+        lines.push(`METHODS (${methods.length})`);
+        for (const m of methods) {
+          lines.push(`  ${m.visibility} ${m.name}${m.detail ? ' : ' + m.detail : ''}  :${m.line}`);
+        }
+        lines.push('');
+      }
+      if (other.length > 0) {
+        lines.push(`OTHER (${other.length})`);
+        for (const o of other) {
+          lines.push(`  ${o.visibility} ${o.name}${o.detail ? ' : ' + o.detail : ''}  :${o.line}`);
+        }
+        lines.push('');
+      }
+    }
+  }
+
+  // Relationships
+  if (data.relationships) {
+    const r = data.relationships;
+    const parts: string[] = [];
+    if (r.refCount !== undefined) parts.push(`${r.refCount} refs`);
+    if (r.referencedByFiles !== undefined) parts.push(`${r.referencedByFiles} files`);
+    if (r.callerCount !== undefined) parts.push(`${r.callerCount} callers`);
+    if (parts.length > 0) {
+      lines.push(`USAGE: ${parts.join(', ')}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
 export const formatters: Record<string, (data: any, compact: boolean) => string> = {
   find: formatFind,
   'type-info': formatTypeInfo,
@@ -662,4 +784,5 @@ export const formatters: Record<string, (data: any, compact: boolean) => string>
   impact: formatImpact,
   'diff-scope': formatDiffScope,
   grep: formatGrep,
+  docs: formatDocs,
 };

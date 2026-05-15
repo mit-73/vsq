@@ -87,6 +87,10 @@ vsq source "UserService" "authenticate"
 # Who calls it?
 vsq callers "UserService" "authenticate"
 
+# Get documentation (works for dependencies and SDK too)
+vsq docs "UserService"
+vsq docs "Intl" --member "DateTimeFormat"
+
 # Full method analysis
 vsq explain "UserService" "authenticate"
 
@@ -115,7 +119,7 @@ vsq map
 | Command | Description |
 |---------|-------------|
 | `vsq references <fqn> [member]` | All references to a symbol |
-| `vsq callers <fqn> <method>` | Incoming calls to a method |
+| `vsq callers <fqn> [method]` | Incoming calls to a method, or all references to a type if method omitted |
 | `vsq callees <fqn> <method>` | Outgoing calls from a method |
 | `vsq deps <fqn>` | Import dependencies of a type |
 | `vsq deps <fqn> --reverse` | Reverse dependencies (who imports this) |
@@ -139,14 +143,16 @@ vsq map
 | `vsq tests <fqn> [method]` | Find related test files and methods |
 | `vsq impact <fqn> [member]` | Impact analysis: callers, references, tests — all at once |
 | `vsq grep <pattern> --semantic` | Find a symbol and all its references in one call |
+| `vsq grep <pattern> --text` | Text search (like grep but respects .gitignore) |
 | `vsq diff-scope <file1> [file2...]` | What symbols changed in files and what references them |
+| `vsq docs <fqns...>` | Documentation + structure for any symbol (including dependencies/SDK) |
 
 ### Workspace
 
 | Command | Description |
 |---------|-------------|
 | `vsq map` | Workspace overview: modules, types, structure |
-| `vsq batch <fqn> --commands type-info,deps,tests` | Run multiple commands on one symbol in a single request |
+| `vsq batch <fqns...> --commands type-info,deps,tests` | Run multiple commands on one or more symbols in a single request |
 
 ### Refactoring
 
@@ -169,6 +175,13 @@ All commands support:
 --context N            Lines of context around each result (references, callers, errors)
 --files-only           Only show unique file paths (references, grep)
 ```
+
+### Environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `VSQ_PORT` | Override server port (skip auto-discovery) |
+| `VSQ_AGENT=1` | Auto-enable `--agent`, `--compact`, and `--limit 50` for all commands |
 
 ## Multi-window support
 
@@ -201,14 +214,17 @@ VSQ_PORT=9743 vsq find "Component"
 
 vsq is designed to be used by AI coding agents (Copilot, Cursor, Aider, etc.) as a semantic code navigation tool. Key features for agents:
 
-- **`vsq batch`** — run multiple commands in one request (saves tool call overhead)
+- **`vsq batch`** — run multiple commands on one or more symbols in one request (saves tool call overhead)
+- **`vsq docs`** — documentation + structure for any symbol, including dependencies and SDK types
 - **`vsq map`** — get a full workspace overview in one call (no need to explore file by file)
 - **`vsq explain <Type>`** — structure, deps, tests, and usage count in one response
 - **`vsq impact`** — know what breaks before refactoring
 - **`vsq grep --semantic`** — find a symbol and all references without knowing the FQN first
+- **`VSQ_AGENT=1`** — set env var to auto-enable `--agent`, `--compact`, `--limit 50`
 - **`--agent`** flag — LLM-optimized output with minimal tokens
 - **`--files-only`** — just file paths when details aren't needed yet
 - **`--context N`** — inline surrounding code so you don't need follow-up `read_file` calls
+- **Request cancellation** — if the agent disconnects, the server aborts in-flight work immediately
 
 Add rules to your project via **AGENTS.md** (included in this repo).
 
